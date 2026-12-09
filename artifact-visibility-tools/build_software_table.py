@@ -1,14 +1,20 @@
 import base64
 import argparse
+import hashlib
 import html
 import json
 import re
 from pathlib import Path
+from collections import Counter
 from urllib.parse import urlparse
+from artifact_sources import DEFAULT_BIB, URL_FIELDS, read_bib, build_code_artifacts, source_id
+from incremental import write_if_changed
+from artifact_audit import audit_index
 
 
 START = "<!-- BEGIN AUTO-GENERATED ARTIFACT TABLE -->"
 END = "<!-- END AUTO-GENERATED ARTIFACT TABLE -->"
+BADGE_CATEGORIES = ['Available', 'Functional', 'Reusable', 'Reproduced', 'Replicated']
 
 CANONICAL_GITHUB_REPOS = {
     "Daybreak2019/PCA": "awen-li/PCA",
@@ -57,9 +63,9 @@ KNOWN_GITHUB_STATS = {
     "awen-li/PolyFax": {"stars": 1, "watchers": 1, "forks": 0, "open_issues": 0, "open_prs": 0, "downloads": 0},
 }
 
-ALT_URL_FIELDS = ["url_figshare", "url_alternative", "url_backup", "url_project", "url_docker"]
+ALT_URL_FIELDS = [field for field in URL_FIELDS if field not in ('url_code','url_repository')]
 REPO_ALT_FIELDS = [f"url_repo{i}" for i in range(2, 11)]
-BIB_URL_FIELDS = ["url_repository", *REPO_ALT_FIELDS, *ALT_URL_FIELDS]
+BIB_URL_FIELDS = list(dict.fromkeys(URL_FIELDS))
 
 
 def clean_tex(value):
@@ -102,8 +108,9 @@ def extract_field(block, name):
     return block[i:j].strip()
 
 
-def parse_bib(path):
-    text = Path(path).read_text(encoding="utf-8")
+def parse_bib(path, include_unlinked=False, text=None):
+    text = read_bib(path) if text is None else text
+    text = re.sub(r'(?m)(?<!\\)%[^\n]*', '', text)
     starts = [m.start() for m in re.finditer(r"@\w+\s*\{", text)]
     starts.append(len(text))
     rows = []
@@ -122,7 +129,7 @@ def parse_bib(path):
             "note",
         ]:
             row[field] = clean_tex(extract_field(block, field))
-        if any(row.get(field) for field in BIB_URL_FIELDS):
+        if include_unlinked or any(row.get(field) for field in BIB_URL_FIELDS):
             rows.append(row)
     return rows
 
@@ -206,11 +213,14 @@ def paper_info(row):
 
 def badges(row):
     note = row.get("note", "")
-    return [b for b in ["Available", "Functional", "Reusable", "Reproduced"] if b in note]
+    return [b for b in BADGE_CATEGORIES
+            if re.search(r'\b'+b+r'\b', note, re.I)]
 
 
 def load_baltsers(path):
-    repos = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not Path(path).exists():
+        return []
+    repos = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     out = []
     for repo in repos:
         desc = clean_tex(repo.get("description") or "")
@@ -248,7 +258,16 @@ def find_central_repo(row, repos):
 
 
 def parse_platform(url):
+    kind, _ = source_id(url)
+    known_platform = {
+        'zenodo': 'Zenodo', 'figshare': 'Figshare', 'figshare-share': 'Figshare',
+        'github': 'GitHub', 'bitbucket': 'BitBucket',
+    }.get(kind)
+    if known_platform:
+        return known_platform
     host = urlparse(url).netloc.lower()
+    if host == 'sourceforge.net' or host.endswith('.sourceforge.net'):
+        return 'Sourceforge'
     if "figshare.com" in host:
         return "Figshare"
     if "zenodo.org" in host:
@@ -258,7 +277,7 @@ def parse_platform(url):
     if "github.com" in host:
         return "GitHub"
     if "bitbucket.org" in host:
-        return "Bitbucket"
+        return "BitBucket"
     if "chapering.github.io" in host:
         return "Project page"
     if "sites.google.com" in host:
@@ -306,7 +325,9 @@ def add_source_metric(stats, field, value):
     stats[field] = max(int(stats.get(field, 0) or 0), value)
 
 
-def build_artifacts(bib_rows, stats_rows, repos, identity_field="url_repository"):
+def build_artifacts(bib_rows, stats_rows, repos, identity_field="url_code"):
+    if identity_field == 'url_code':
+        return build_code_artifacts(bib_rows, stats_rows, repos, paper_info, badges, parse_platform)
     repos_by_full_name = {r["full_name"]: r for r in repos}
     repos_by_full_name_lower = {r["full_name"].lower(): r for r in repos}
     artifacts = {}
@@ -584,7 +605,17 @@ def build_artifacts(bib_rows, stats_rows, repos, identity_field="url_repository"
     return sorted(artifacts.values(), key=lambda a: a["name"].lower())
 
 
-def render_table(artifacts):
+def default_sort(artifacts, requested='auto'):
+    if requested != 'auto':
+        return requested
+    return 'downloads' if any((numeric_metric(a['cached'].get('downloads')) or 0) > 0 for a in artifacts) else 'stars'
+
+
+def render_table(artifacts, sort_by='auto', provenance=None):
+    sort_key = default_sort(artifacts, sort_by)
+    artifacts = sorted(artifacts, key=lambda a: (
+        -(numeric_metric(a['cached'].get(sort_key)) if numeric_metric(a['cached'].get(sort_key)) is not None else -1),
+        -(numeric_metric(a['cached'].get('stars')) or 0), a['name'].lower()))
     data = json.dumps(artifacts).replace("</", "<\\/")
     rows = []
     metric_keys = ["views", "downloads", "stars", "forks", "watchers", "open_issues", "open_prs"]
@@ -601,11 +632,18 @@ def render_table(artifacts):
         return total if seen else "N/A"
 
     totals = {key: total_metric(key) for key in metric_keys}
+    badge_counts = Counter(b for art in artifacts for b in set(art['badges']) if b in BADGE_CATEGORIES)
+    badge_summary = ''.join(f'<span class="artifact-badge-count">{b}: {badge_counts[b]}</span>' for b in BADGE_CATEGORIES)
+    badge_summary += f'<span class="artifact-badge-count">Not recorded: {sum(not art["badges"] for art in artifacts)}</span>'
     for art in artifacts:
         alt_links = []
+        label_counts = Counter(art['alternativeArtifacts'].values())
+        label_indices = Counter()
         for url, label in sorted(art["alternativeArtifacts"].items(), key=lambda x: (x[1], x[0])):
-            alt_links.append(f'<a href="{html.escape(url)}">{html.escape(label)}</a>')
-        badge_html = " ".join(f'<span class="artifact-badge">{html.escape(b)}</span>' for b in art["badges"]) or "N/A"
+            label_indices[label] += 1
+            display_label = f'{label}{label_indices[label]}' if label_counts[label] > 1 else label
+            alt_links.append(f'<a href="{html.escape(url)}">{html.escape(display_label)}</a>')
+        badge_html = " ".join(f'<span class="artifact-badge">{html.escape(b)}</span>' for b in art["badges"]) or '<span title="No badge information recorded in the selected bibliography">Not recorded</span>'
         paper_html = "".join(f"<li>{html.escape(p)}</li>" for p in art["papers"])
         rows.append(
             f'''<tr data-artifact-id="{html.escape(art["id"])}">
@@ -638,6 +676,7 @@ def render_table(artifacts):
 .artifact-tools-table td.metric, .artifact-tools-table th.metric {{ text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }}
 .artifact-tools-table .artifact-name {{ color: #1f5f9f; font-weight: 700; }}
 .artifact-tools-table .artifact-badge {{ display: inline-block; border: 1px solid #b6c6e6; border-radius: 999px; padding: 0.08rem 0.42rem; margin: 0.08rem; font-size: 0.75rem; background: #eef4ff; color: #28446c; }}
+.artifact-tools-table .artifact-badge-count {{ display: block; white-space: nowrap; font-size: 0.75rem; line-height: 1.5; }}
 .artifact-tools-table .artifact-papers {{ margin: 0; padding-left: 1.1rem; }}
 .artifact-tools-table .artifact-papers li {{ margin-bottom: 0.25rem; }}
 .artifact-sort-button {{ align-items: center; background: transparent; border: 0; color: inherit; cursor: pointer; display: inline-flex; font: inherit; font-weight: 700; gap: 0.32rem; justify-content: inherit; margin: 0; padding: 0; text-align: inherit; width: 100%; }}
@@ -648,7 +687,7 @@ def render_table(artifacts):
 </style>
 <div class="artifact-tools-wrap" id="artifact-tools">
 <h2>Artifact Index</h2>
-<p class="artifact-tools-meta">Artifact links point to validated GitHub repositories, preferring the <a href="https://github.com/baltsers">baltsers</a> mirror when one is available. Public counters refresh in the browser when GitHub/Zenodo APIs are reachable. GitHub traffic views are not publicly exposed, so repository views remain N/A unless an alternative artifact host exposes views.</p>
+<p class="artifact-tools-meta">Counters include the linked repository and alternative artifacts. Unavailable public counters are shown as N/A.</p>
 <div class="artifact-table-scroll">
 <table class="artifact-tools-table">
   <thead>
@@ -672,7 +711,7 @@ def render_table(artifacts):
   <tfoot>
     <tr class="artifact-total-row">
       <td>All artifacts</td>
-      <td>Total</td>
+      <td>{badge_summary}</td>
       <td>All alternative artifacts</td>
       <td class="metric" data-total-stat="views">{html.escape(str(totals["views"]))}</td>
       <td class="metric" data-total-stat="downloads">{html.escape(str(totals["downloads"]))}</td>
@@ -688,17 +727,20 @@ def render_table(artifacts):
 </div>
 </div>
 <script>window.LAB_ARTIFACTS = {data};</script>
+<script>window.LAB_ARTIFACT_INPUT = {json.dumps(provenance or {}).replace('</', '<' + chr(92) + '/')};</script>
 <script>
 (function () {{
   const fmt = value => (value === null || value === undefined || value === "" ? "N/A" : String(value));
-  const isKnownNumber = value => Number.isFinite(Number(value));
+  const isKnownNumber = value => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value));
   const sumKnown = values => {{
-    const nums = values.map(Number).filter(Number.isFinite);
+    const nums = values.filter(isKnownNumber).map(Number);
     return nums.length ? nums.reduce((a, b) => a + b, 0) : "N/A";
   }};
   const sumNumbers = values => sumKnown(values);
   const addNumbers = (a, b) => sumKnown([a, b]);
   const sortState = {{ key: null, type: null, direction: null }};
+  const requestedSort = {json.dumps(sort_by)};
+  let userSorted = false;
   let sortRefreshTimer = null;
 
   function sortValue(row, key, type) {{
@@ -723,6 +765,10 @@ def render_table(artifacts):
       if (av.known !== bv.known) return av.known ? -1 : 1;
       const delta = av.value - bv.value;
       if (delta !== 0) return direction === "asc" ? delta : -delta;
+      if (key === "downloads") {{
+        const stars = sortValue(b, "stars", "number").value - sortValue(a, "stars", "number").value;
+        if (Number.isFinite(stars) && stars !== 0) return stars;
+      }}
       return artifactName(a).localeCompare(artifactName(b));
     }}
     const delta = av.value.localeCompare(bv.value);
@@ -759,6 +805,13 @@ def render_table(artifacts):
     sortRefreshTimer = window.setTimeout(() => sortTable(sortState.key, sortState.type, sortState.direction), 80);
   }}
 
+  function applyDefaultSort() {{
+    if (userSorted) {{ scheduleCurrentSort(); return; }}
+    const hasDownloads = Array.from(document.querySelectorAll('#artifact-tools tbody [data-stat="downloads"]'))
+      .some(el => Number(el.textContent) > 0);
+    sortTable(requestedSort === "auto" ? (hasDownloads ? "downloads" : "stars") : requestedSort, "number", "desc");
+  }}
+
   function updateTotals() {{
     ["views", "downloads", "stars", "forks", "watchers", "open_issues", "open_prs"].forEach(key => {{
       const values = Array.from(document.querySelectorAll('#artifact-tools tbody [data-stat="' + key + '"]'))
@@ -772,6 +825,7 @@ def render_table(artifacts):
   function setupSorting() {{
     document.querySelectorAll("#artifact-tools .artifact-sort-button").forEach(button => {{
       button.addEventListener("click", () => {{
+        userSorted = true;
         const key = button.dataset.sortKey;
         const type = button.dataset.sortType || "text";
         const sameColumn = sortState.key === key;
@@ -783,25 +837,51 @@ def render_table(artifacts):
     }});
   }}
 
+  const requests = new Map();
+  const blockedHosts = new Set();
+  let githubRequests = 0;
   async function getJSON(url) {{
-    const res = await fetch(url, {{ headers: {{ "Accept": "application/json" }} }});
-    if (!res.ok) throw new Error(res.status + " " + url);
-    return res.json();
+    if (requests.has(url)) return requests.get(url);
+    const promise = (async () => {{
+      const host = new URL(url).hostname;
+      let stored = null;
+      try {{ stored = JSON.parse(localStorage.getItem("artifact-api:" + url)); }} catch (_) {{}}
+      if (stored && Date.now() - stored.time < 3600000) return stored.data;
+      try {{
+        if (blockedHosts.has(host) || (host === "api.github.com" && githubRequests >= 40)) throw new Error("Refresh paused");
+        if (host === "api.github.com") githubRequests++;
+        const res = await fetch(url, {{ headers: {{ "Accept": "application/json" }}, signal: AbortSignal.timeout(15000) }});
+        if (res.status === 429 || (res.status === 403 && host === "api.github.com")) blockedHosts.add(host);
+        if (!res.ok) throw new Error(res.status + " " + url);
+        const data = await res.json();
+        try {{ localStorage.setItem("artifact-api:" + url, JSON.stringify({{time:Date.now(), data}})); }} catch (_) {{}}
+        return data;
+      }} catch (error) {{ if (stored) return stored.data; throw error; }}
+    }})();
+    requests.set(url, promise);
+    return promise;
+  }}
+  async function pagedJSON(base) {{
+    let rows = [];
+    for (let page = 1; ; page++) {{
+      const batch = await getJSON(base + (base.includes("?") ? "&" : "?") + "per_page=100&page=" + page);
+      rows = rows.concat(batch);
+      if (batch.length < 100) return rows;
+    }}
   }}
   async function githubStats(repo) {{
     const info = await getJSON("https://api.github.com/repos/" + repo);
-    let downloads = 0;
+    let downloads = null;
     try {{
-      const releases = await getJSON("https://api.github.com/repos/" + repo + "/releases?per_page=100");
+      const releases = await pagedJSON("https://api.github.com/repos/" + repo + "/releases");
       downloads = releases.reduce((total, rel) => total + (rel.assets || []).reduce((n, a) => n + (a.download_count || 0), 0), 0);
     }} catch (_) {{}}
     let openIssues = null;
     let openPRs = null;
     try {{
-      const issues = await getJSON("https://api.github.com/search/issues?q=" + encodeURIComponent("repo:" + repo + " type:issue state:open"));
-      openIssues = issues.total_count;
-      const prs = await getJSON("https://api.github.com/search/issues?q=" + encodeURIComponent("repo:" + repo + " type:pr state:open"));
-      openPRs = prs.total_count;
+      const prs = await pagedJSON("https://api.github.com/repos/" + repo + "/pulls?state=open");
+      openPRs = prs.length;
+      openIssues = Math.max(0, info.open_issues_count - openPRs);
     }} catch (_) {{}}
     return {{ stars: info.stargazers_count, forks: info.forks_count, watchers: info.subscribers_count, open_issues: openIssues, open_prs: openPRs, downloads }};
   }}
@@ -823,9 +903,42 @@ def render_table(artifacts):
   function setCellIfKnown(id, key, value) {{
     if (isKnownNumber(value)) setCell(id, key, value);
   }}
+  async function refreshSources(artifacts) {{
+    const unique = new Map();
+    artifacts.forEach(art => art.sources.forEach(source => {{
+      const key = source.kind + ":" + source.identifier;
+      if (!unique.has(key)) unique.set(key, []);
+      unique.get(key).push(source);
+    }}));
+    const queue = Array.from(unique.values());
+    const refresh = async () => {{
+      while (queue.length) {{
+        const copies = queue.shift(), source = copies[0];
+        try {{
+          let stats = {{}};
+          if (source.kind === "github") stats = await githubStats(source.identifier);
+          else if (source.kind === "zenodo") stats = (await getJSON("https://zenodo.org/api/records/" + source.identifier)).stats || {{}};
+          else if (source.kind === "figshare") {{
+            for (const metric of ["views", "downloads"]) stats[metric] = (await getJSON("https://stats.figshare.com/total/" + metric + "/article/" + source.identifier)).totals;
+          }}
+          copies.forEach(copy => Object.entries(stats).forEach(([key,value]) => {{ if (isKnownNumber(value)) copy.cached[key] = Number(value); }}));
+        }} catch (_) {{}}
+      }}
+    }};
+    await Promise.all([refresh(), refresh()]);
+    artifacts.forEach(art => {{
+      for (const key of ["views", "downloads", "stars", "forks", "watchers", "open_issues", "open_prs"]) {{
+        setCellIfKnown(art.id, key, sumKnown(art.sources.map(source => source.cached[key])));
+      }}
+    }});
+    applyDefaultSort();
+  }}
   document.addEventListener("DOMContentLoaded", function () {{
     setupSorting();
     updateTotals();
+    applyDefaultSort();
+    const artifacts = window.LAB_ARTIFACTS || [];
+    if (artifacts.every(artifact => artifact.sources)) {{ refreshSources(artifacts); return; }}
     (window.LAB_ARTIFACTS || []).forEach(async artifact => {{
       try {{
         const repos = artifact.githubRepos || [artifact.centralRepo];
@@ -867,7 +980,7 @@ def append_or_replace(original, table):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--bib", default="hcaipub.bib")
+    parser.add_argument("--bib", default=DEFAULT_BIB)
     parser.add_argument("--stats", default="artifact_stats.json")
     parser.add_argument("--repos", default="baltsers_repos.json")
     parser.add_argument("--input", default="software.original.html")
@@ -875,21 +988,37 @@ def main():
     parser.add_argument("--generated", default="software_artifacts.generated.json")
     parser.add_argument(
         "--identity-by",
-        choices=["url_repository", "url_project"],
-        default="url_repository",
-        help="BibTeX field used to identify unique artifacts; url_repository is the default.",
+        choices=["url_code", "url_repository", "url_project"],
+        default="url_code",
+        help="BibTeX field used to identify unique artifacts; url_code is the default.",
     )
+    parser.add_argument('--sort-by', choices=['auto','downloads','stars'], default='auto')
+    parser.add_argument('--audit', default='artifact_audit.json')
+    parser.add_argument('--source-label', default=None)
     args = parser.parse_args()
 
-    bib = parse_bib(args.bib)
+    source_text = read_bib(args.bib)
+    bib = parse_bib(args.bib, include_unlinked=True, text=source_text)
     stats = json.loads(Path(args.stats).read_text(encoding="utf-8"))["rows"]
     repos = load_baltsers(args.repos)
     artifacts = build_artifacts(bib, stats, repos, args.identity_by)
-    table = render_table(artifacts)
+    source_label = args.source_label or str(args.bib)
+    provenance = {'source':source_label if source_label.startswith(('https://','http://')) else Path(source_label).name,
+                  'sha256':hashlib.sha256(source_text.encode('utf-8')).hexdigest(),
+                  'entries':len(bib)}
+    if args.identity_by == 'url_code':
+        audit = audit_index(bib,artifacts,stats,BADGE_CATEGORIES,paper_info)
+    else:
+        audit = {'status':'legacy identity mode; full source audit applies to url_code mode'}
+    audit['input'] = provenance
+    table = render_table(artifacts, args.sort_by, provenance)
     original = Path(args.input).read_text(encoding="utf-8")
     updated = append_or_replace(original, table)
-    Path(args.output).write_text(updated, encoding="utf-8")
-    Path(args.generated).write_text(json.dumps(artifacts, indent=2), encoding="utf-8")
+    write_if_changed(args.output,updated)
+    write_if_changed(args.generated,json.dumps(artifacts, indent=2))
+    write_if_changed(args.audit,json.dumps(audit,indent=2))
+    print(json.dumps({'source':provenance,'audit':audit['status'],
+                      'badge_counts':audit.get('badge_counts',{})},indent=2))
     print(json.dumps({"artifacts": len(artifacts), "output": args.output}, indent=2))
 
 
