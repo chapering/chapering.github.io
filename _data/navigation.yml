@@ -20,6 +20,9 @@ main:
 
   - title: "Artifacts"
     url: /software/
+
+  - title: "Discoveries"
+    url: /report/
     
 #  - title: "News"
 #    url: /year-archive/
