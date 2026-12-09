@@ -541,6 +541,22 @@ class SummaryBuilder:
             'papers_without_extractable_summary':[key for key in self.data['papers'] if key not in {p['paper_id'] for p in papers}]}
 
 
+def apply_cve_annotations(builder, annotations):
+    if not isinstance(annotations,list):raise ValueError('CVE annotations must be a list')
+    for item in annotations:
+        required=('paper_id','cve_id','category','quote','reviewer','source_url')
+        if not isinstance(item,dict) or any(not isinstance(item.get(k),str) or not item[k].strip() for k in required):
+            raise ValueError('CVE annotations require paper_id, cve_id, category, quote, reviewer and source_url')
+        if not re.fullmatch(r'CVE-\d{4}-\d{4,}',item['cve_id']) or item['category'] not in ('assigned','bad_patched'):
+            raise ValueError('Invalid CVE annotation identifier or category')
+        quoted_ids={f'CVE-{m[1]}-{m[2]}' for m in CVE.finditer(item['quote'])}
+        if quoted_ids!={item['cve_id']}:raise ValueError('CVE annotation quote must identify exactly the annotated CVE')
+        if item['paper_id'] not in builder.data['papers']:continue
+        locator={'kind':'author_confirmation','url':item['source_url'],'reviewer':item['reviewer'],
+                 'provenance':item.get('provenance','Explicit author confirmation; linked CVE record is an identifier reference')}
+        builder.cves(item['paper_id'],item['quote'],locator,attributable=True,bad_patched=item['category']=='bad_patched')
+
+
 def build_summary(output, data):
     builder=SummaryBuilder(data)
     inventory_path=output/'pdf_inventory.json'
@@ -561,6 +577,9 @@ def build_summary(output, data):
     for claim in data['claims']:
         if claim['review_status']=='reviewed_rejected':continue
         builder.parse(claim['quote'],claim['locator'],claim['paper_ids'])
+    annotations=Path(__file__).with_name('cve_annotations.json')
+    if annotations.exists():
+        apply_cve_annotations(builder,json.loads(annotations.read_text(encoding='utf-8')))
     return builder.build()
 
 
@@ -605,7 +624,7 @@ def summary_html(summary, public=True):
         if public:
             label='Published CVE identifiers' if field=='cve_ids' else 'CVEs with bad patches'
             ids=', '.join('<a href="https://www.cve.org/CVERecord?id='+e(cve,quote=True)+'">'+e(cve)+'</a>' for cve in summary[field])
-            overview_html+='<details open><summary>'+label+'</summary><p>'+ (ids or missing)+'</p></details>'
+            overview_html+='<details open><summary>'+label+' ('+str(len(summary[field]))+')</summary><p>'+ (ids or missing)+'</p></details>'
         else:
             overview_html+='<details><summary>'+label+' ('+str(len(summary[field]))+')</summary><p>'+e(', '.join(summary[field]) or 'Not reported')+'</p></details>'
     sections=[]

@@ -128,6 +128,12 @@ of the available ID list. For example, PatchAudit 1 + PolyCruise 8 + PolyFuzz 5 
 assignments even if fewer than 14 identifiers are available in the fetched
 artifacts. Other papers' assignments are added separately. ID-list coverage
 and extraction/review details remain in the internal JSON and audit report.
+Public CVE list headings show the number of distinct identifiers in parentheses.
+`cve_annotations.json` retains explicit publication-owner confirmations that are
+not yet present in the downloaded evidence. Each annotation records a paper ID,
+CVE, category (`assigned` or `bad_patched`), exact confirmation quote, reviewer,
+and reference URL. These supplement identifier lists without increasing reported
+assignment counts; the audit evidence identifies their author-confirmed origin.
 An explicitly patched illustrative subset establishes only a lower bound,
 displayed as `>=`, not an exact full-paper fix count. CSV/JSON include the bound.
 
