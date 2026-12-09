@@ -567,12 +567,13 @@ def build_summary(output, data):
 def summary_html(summary, public=True):
     e=html.escape
     evidence=summary['evidence']
+    missing='-' if public else 'Not reported'
     def cell(paper,metric):
         value=paper['metrics'].get(metric)
-        if not value:return '<td class="missing">Not reported</td>'
+        if not value:return '<td class="missing">'+missing+'</td>'
         label=(('>= ' if value['bound']=='at_least' else '')+str(value['value'])) if value['value'] is not None else ' / '.join(map(str,value['reported_values']))+' (conflict)'
         if public:
-            return '<td><b>'+e(label if value['value'] is not None else 'Not available')+'</b></td>'
+            return '<td><b>'+e(label if value['value'] is not None else missing)+'</b></td>'
         sources=''.join('<li><a href="'+e(evidence[i]['source_url'],quote=True)+'">Source</a>: '+e(evidence[i]['quote'])+'</li>' for i in value['evidence_ids'])
         alternatives='<p>Other passages report '+e(', '.join(map(str,value['other_reported_values'])))+'; scope review may be needed.</p>' if value['other_reported_values'] else ''
         return '<td><b>'+e(label)+'</b><small>'+e(value['state'].replace('_',' '))+'</small><details><summary>Evidence</summary><ul>'+sources+'</ul><p>'+e('; '.join(value['basis']))+'</p>'+alternatives+'</details></td>'
@@ -593,7 +594,7 @@ def summary_html(summary, public=True):
         for stage in STAGES:
             total=summary['totals'][prefix+'_'+stage]
             note='' if public else '<small>'+str(total['papers_with_counts'])+' papers; reviewed subtotal: '+str(total['source_reviewed_sum'] if total['source_reviewed_sum'] is not None else 'not reported')+'</small>'
-            values.append('<td><b>'+('>= ' if total['bound']=='at_least' else '')+str(total['reported_count_sum'] if total['reported_count_sum'] is not None else 'Not reported')+'</b>'+note+'</td>')
+            values.append('<td><b>'+('>= ' if total['bound']=='at_least' else '')+str(total['reported_count_sum'] if total['reported_count_sum'] is not None else missing)+'</b>'+note+'</td>')
         overview.append('<tr><th scope="row">'+label+'</th>'+''.join(values)+'</tr>')
     cves=summary['totals']['cves_assigned']
     overview_html='<table class="summary-overview"><thead><tr><th>'+('Research outcomes' if public else 'Reported-count sums')+'</th><th>Found</th><th>Confirmed</th><th>Fixed</th></tr></thead><tbody>'+''.join(overview)+'</tbody></table>'
@@ -604,7 +605,7 @@ def summary_html(summary, public=True):
         if public:
             label='Published CVE identifiers' if field=='cve_ids' else 'CVEs with bad patches'
             ids=', '.join('<a href="https://www.cve.org/CVERecord?id='+e(cve,quote=True)+'">'+e(cve)+'</a>' for cve in summary[field])
-            overview_html+='<details open><summary>'+label+'</summary><p>'+ (ids or 'Not reported')+'</p></details>'
+            overview_html+='<details open><summary>'+label+'</summary><p>'+ (ids or missing)+'</p></details>'
         else:
             overview_html+='<details><summary>'+label+' ('+str(len(summary[field]))+')</summary><p>'+e(', '.join(summary[field]) or 'Not reported')+'</p></details>'
     sections=[]
@@ -631,11 +632,11 @@ def summary_html(summary, public=True):
                     refs=paper['cve_evidence'][cve]
                     link='https://www.cve.org/CVERecord?id='+cve if public else evidence[refs[0]]['source_url']
                     ids.append('<a href="'+e(link,quote=True)+'">'+e(cve)+'</a>')
-                row+='<td>'+('<br>'.join(ids) or '<span class="missing">'+('Not listed' if public else 'IDs not reported / not attributable')+'</span>')+'</td>'
+                row+='<td>'+('<br>'.join(ids) or '<span class="missing">'+(missing if public else 'IDs not reported / not attributable')+'</span>')+'</td>'
                 patch_ids=['<a href="'+e('https://www.cve.org/CVERecord?id='+cve if public else evidence[paper['bad_patched_cve_evidence'][cve][0]]['source_url'],quote=True)+'">'+e(cve)+'</a>' for cve in paper['bad_patched_cve_ids']]
-                row+='<td>'+('<br>'.join(patch_ids) or '<span class="missing">Not reported</span>')+'</td>'
+                row+='<td>'+('<br>'.join(patch_ids) or '<span class="missing">'+missing+'</span>')+'</td>'
             rows.append(row+'</tr>')
-        footer='<tr><th>'+('Reported total' if public else 'Reported-count sum<small>May overlap across papers</small>')+'</th>'+''.join('<td><b>'+('>= ' if summary['totals'][k]['bound']=='at_least' else '')+str(summary['totals'][k]['reported_count_sum'] if summary['totals'][k]['reported_count_sum'] is not None else 'Not reported')+'</b>'+('' if public else '<small>'+str(summary['totals'][k]['papers_with_counts'])+' papers</small>')+'</td>' for k in keys)
+        footer='<tr><th>'+('Reported total' if public else 'Reported-count sum<small>May overlap across papers</small>')+'</th>'+''.join('<td><b>'+('>= ' if summary['totals'][k]['bound']=='at_least' else '')+str(summary['totals'][k]['reported_count_sum'] if summary['totals'][k]['reported_count_sum'] is not None else missing)+'</b>'+('' if public else '<small>'+str(summary['totals'][k]['papers_with_counts'])+' papers</small>')+'</td>' for k in keys)
         if category=='vulnerability':
             footer+=('<td colspan="2"></td>' if public else '<td>'+str(len(summary['cve_ids']))+' distinct evidence-linked IDs<small>Not the reported CVE-count sum</small></td><td>'+str(len(summary['bad_patched_cve_ids']))+' distinct bad-patched existing CVEs</td>')
         sections.append('<section class="discovery-summary"><h2>'+title+'</h2><div class="summary-scroll"><table><thead><tr>'+headers+'</tr></thead><tbody>'+''.join(rows)+'</tbody><tfoot>'+footer+'</tr></tfoot></table></div></section>')
@@ -660,13 +661,13 @@ def summary_html(summary, public=True):
 
 
 def jekyll_report_html(summary):
-    return ('---\nlayout: archive\ntitle: "Real-World Research Impact"\npermalink: /report/\nauthor_profile: true\n---\n'
+    return ('---\nlayout: archive\ntitle: "Discoveries"\nhide_title: true\npermalink: /report/\nauthor_profile: true\n---\n'
             +'<style>'+PUBLIC_REPORT_STYLES+'</style>\n'+_public_report_content(summary))
 
 
 PUBLIC_REPORT_STYLES='''
 .research-impact{min-width:0;max-width:100%;font-size:14px;color:#202b30;line-height:1.5}
-.research-impact h1{font-size:28px;margin:24px 0}.research-impact h2{font-size:20px;margin:28px 0 14px}
+.research-impact h2{font-size:20px;margin:28px 0 14px}
 .research-impact a{color:#126b83}.research-impact table{display:table;width:100%;border-collapse:collapse;table-layout:fixed;border:0;margin:0 0 1em}
 .research-impact th,.research-impact td{border:0;border-bottom:1px solid #d5dfe0;padding:12px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
 .research-impact thead,.research-impact tfoot{background:#edf3f1}.research-impact tbody th{font-weight:600;background:#f5f8f7}
@@ -676,7 +677,7 @@ PUBLIC_REPORT_STYLES='''
 .research-impact .summary-scroll th,.research-impact .summary-scroll td{font-size:13px}.research-impact .missing{color:#65767c}
 .research-impact .measurement-scroll{max-width:100%;overflow-x:auto}.research-impact .measurement-scroll table{min-width:650px}.research-impact .measurement-scroll th:first-child{width:32%}.research-impact .measurement-scroll th:nth-child(2){width:40%}
 .research-impact details{margin:12px 0;color:#3f5962}.research-impact summary{cursor:pointer}.research-impact details p{overflow-wrap:anywhere}
-@media(max-width:600px){.research-impact h1{font-size:24px}.research-impact h2{font-size:19px}
+@media(max-width:600px){.research-impact h2{font-size:19px}
 .research-impact th,.research-impact td{padding:8px;font-size:12px}.research-impact .summary-overview td b{font-size:14px}
 .research-impact .measurement-scroll table{min-width:0}.research-impact .measurement-scroll thead{display:none}
 .research-impact .measurement-scroll tbody tr{display:grid;grid-template-columns:minmax(0,1fr) max-content;column-gap:12px;padding:10px 0;border-bottom:1px solid #d5dfe0}
@@ -690,14 +691,13 @@ PUBLIC_REPORT_STYLES='''
 '''
 
 
-def _public_report_content(summary,include_title=False):
-    title='<h1>Real-World Research Impact</h1>' if include_title else ''
-    return '<div class="research-impact">'+title+summary_html(summary,public=True)+'</div>'
+def _public_report_content(summary):
+    return '<div class="research-impact">'+summary_html(summary,public=True)+'</div>'
 
 
 def public_report_html(summary):
     return ('''<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Research Impact</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Discoveries</title>
 <style>body{font:14px system-ui;margin:24px auto;padding:0 24px;max-width:1440px}
 @media(max-width:600px){body{padding:0 12px;margin:16px auto}}
-'''+PUBLIC_REPORT_STYLES+'</style></head><body><main>'+_public_report_content(summary,include_title=True)+'</main></body></html>')
+'''+PUBLIC_REPORT_STYLES+'</style></head><body><main>'+_public_report_content(summary)+'</main></body></html>')

@@ -115,7 +115,8 @@ Headline sums are **sums of per-paper reported counts, not unique lab totals**.
 Poster/full-paper extensions, dissertations, overlapping app populations and
 shared findings may overlap across papers. Source-reviewed subtotals are shown
 separately. Bad patches are a subset of zero-days, never an additional category
-to add to them. Missing counts are `Not reported`, not zero.
+to add to them. Missing public counts display as `-`, not zero; the internal
+audit report retains the more explicit `Not reported` wording.
 
 Assigned CVE IDs must have assignment/discovery evidence; a CVE merely cited in
 related work or a known-vulnerability benchmark is excluded from that list.
@@ -138,6 +139,10 @@ around the report in the right-hand content column. Its CSS is scoped to the
 report, and it contains no nested HTML document. Do not use the plain `report.html` under
 `_pages`: it has no Jekyll permalink. Commit and push the page, then allow the
 GitHub Pages deployment to finish before visiting `/report/`.
+The page sets `hide_title: true` to start directly at Discovery Highlights.
+Your site's `_layouts/archive.html` checks `page.hide_title` alongside its
+existing overlay conditions when deciding whether to render the page heading.
+Other pages keep their existing titles.
 Keep `discovery-stats-tools` in `_config.yml`'s `exclude` list so Jekyll does
 not publish internal results or build the generated source a second time.
 Keep `audit_report.html`, CSV/JSON outputs and the extraction cache private.
