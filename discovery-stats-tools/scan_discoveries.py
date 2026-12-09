@@ -202,7 +202,7 @@ def reports(args,documents,claims,artifact_docs,coverage,seeds):
 
 def render_outputs(output,data):
     claims=data['claims'];summary=data['summary'];paper_index=data['papers']
-    from discovery_summary import build_summary, summary_html, public_report_html, source_link as evidence_source_link, METRICS
+    from discovery_summary import build_summary, summary_html, public_report_html, jekyll_report_html, source_link as evidence_source_link, METRICS
     print('Summarizing discovery outcomes from cached PDFs and artifact evidence...',flush=True)
     statistics=build_summary(output,data)
     save_json(output/'summary_statistics.json',statistics)
@@ -228,6 +228,7 @@ def render_outputs(output,data):
                                   'distinct_discovery_linked_cve_ids':statistics['cve_ids']}
     statistics_html=summary_html(statistics,public=False)
     atomic_write(output/'report.html',public_report_html(statistics))
+    atomic_write(output/'report.jekyll.html',jekyll_report_html(statistics))
     save_json(output/'findings.json',data)
     write_csv(output/'claims.csv',claims,['id','paper_ids','review_status','metrics','measured_candidates','cve_mentions','locator','quote','flags','other_locations'])
     write_csv(output/'paper_summary.csv',[{'paper_id':key,**row} for key,row in paper_index.items()],

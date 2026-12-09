@@ -124,6 +124,7 @@ include:
   - _pages
  # - files
 exclude:
+  - discovery-stats-tools
   - "*.sublime-project"
   - "*.sublime-workspace"
   - .asset-cache

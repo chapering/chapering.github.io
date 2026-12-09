@@ -659,6 +659,10 @@ def summary_html(summary, public=True):
     return '<div id="discovery-statistics"><h2>'+('Discovery Highlights' if public else 'Discovery Summary Statistics')+'</h2>'+introduction+overview_html+''.join(sections)+'</div>'
 
 
+def jekyll_report_html(summary):
+    return '---\nlayout: null\ntitle: "Discoveries"\npermalink: /report/\n---\n'+public_report_html(summary)
+
+
 def public_report_html(summary):
     return '''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Research Impact</title>

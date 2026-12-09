@@ -130,7 +130,15 @@ and extraction/review details remain in the internal JSON and audit report.
 An explicitly patched illustrative subset establishes only a lower bound,
 displayed as `>=`, not an exact full-paper fix count. CSV/JSON include the bound.
 
-For online publication, publish **only `report.html`** (it is self-contained).
+For standalone hosting, publish **only `report.html`** (it is self-contained).
+For your Jekyll website, copy `results/report.jekyll.html` to
+`_pages/report.html`. This version adds YAML front matter with `layout: null`
+and `permalink: /report/`, preserving the standalone design while making the
+Discoveries navigation link work. Do not use the plain `report.html` under
+`_pages`: it has no Jekyll permalink. Commit and push the page, then allow the
+GitHub Pages deployment to finish before visiting `/report/`.
+Keep `discovery-stats-tools` in `_config.yml`'s `exclude` list so Jekyll does
+not publish internal results or build the generated source a second time.
 Keep `audit_report.html`, CSV/JSON outputs and the extraction cache private.
 The public page contains no local file links, review-status labels, internal
 download links, or embedded evidence records. Its CVE links point to CVE records.
