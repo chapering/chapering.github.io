@@ -660,33 +660,44 @@ def summary_html(summary, public=True):
 
 
 def jekyll_report_html(summary):
-    return '---\nlayout: null\ntitle: "Discoveries"\npermalink: /report/\n---\n'+public_report_html(summary)
+    return ('---\nlayout: archive\ntitle: "Real-World Research Impact"\npermalink: /report/\nauthor_profile: true\n---\n'
+            +'<style>'+PUBLIC_REPORT_STYLES+'</style>\n'+_public_report_content(summary))
+
+
+PUBLIC_REPORT_STYLES='''
+.research-impact{min-width:0;max-width:100%;font-size:14px;color:#202b30;line-height:1.5}
+.research-impact h1{font-size:28px;margin:24px 0}.research-impact h2{font-size:20px;margin:28px 0 14px}
+.research-impact a{color:#126b83}.research-impact table{display:table;width:100%;border-collapse:collapse;table-layout:fixed;border:0;margin:0 0 1em}
+.research-impact th,.research-impact td{border:0;border-bottom:1px solid #d5dfe0;padding:12px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.research-impact thead,.research-impact tfoot{background:#edf3f1}.research-impact tbody th{font-weight:600;background:#f5f8f7}
+.research-impact .summary-overview th:first-child{width:30%}.research-impact .summary-overview td b{font-size:16px}
+.research-impact .summary-scroll{max-width:100%;overflow-x:auto;margin:0 0 30px;border-top:1px solid #d5dfe0}
+.research-impact .summary-scroll table{min-width:2400px}.research-impact .summary-scroll th:first-child{width:280px}
+.research-impact .summary-scroll th,.research-impact .summary-scroll td{font-size:13px}.research-impact .missing{color:#65767c}
+.research-impact .measurement-scroll{max-width:100%;overflow-x:auto}.research-impact .measurement-scroll table{min-width:650px}.research-impact .measurement-scroll th:first-child{width:32%}.research-impact .measurement-scroll th:nth-child(2){width:40%}
+.research-impact details{margin:12px 0;color:#3f5962}.research-impact summary{cursor:pointer}.research-impact details p{overflow-wrap:anywhere}
+@media(max-width:600px){.research-impact h1{font-size:24px}.research-impact h2{font-size:19px}
+.research-impact th,.research-impact td{padding:8px;font-size:12px}.research-impact .summary-overview td b{font-size:14px}
+.research-impact .measurement-scroll table{min-width:0}.research-impact .measurement-scroll thead{display:none}
+.research-impact .measurement-scroll tbody tr{display:grid;grid-template-columns:minmax(0,1fr) max-content;column-gap:12px;padding:10px 0;border-bottom:1px solid #d5dfe0}
+.research-impact .measurement-scroll th,.research-impact .measurement-scroll td{border:0;padding:4px 0;background:none}
+.research-impact .measurement-scroll th.measurement-paper{grid-column:1/-1;width:auto;font-weight:600}
+.research-impact .measurement-scroll .measurement-label{grid-column:1;grid-row:1}
+.research-impact .measurement-scroll .measurement-value{grid-column:2;grid-row:1;text-align:right;font-size:16px}
+.research-impact .measurement-scroll .measurement-unit{grid-column:2;grid-row:2;text-align:right;color:#65767c}
+.research-impact .measurement-scroll tbody tr:first-child .measurement-label,.research-impact .measurement-scroll tbody tr:first-child .measurement-value{grid-row:2}
+.research-impact .measurement-scroll tbody tr:first-child .measurement-unit{grid-row:3}}
+'''
+
+
+def _public_report_content(summary,include_title=False):
+    title='<h1>Real-World Research Impact</h1>' if include_title else ''
+    return '<div class="research-impact">'+title+summary_html(summary,public=True)+'</div>'
 
 
 def public_report_html(summary):
-    return '''<!doctype html><html lang="en"><head><meta charset="utf-8">
+    return ('''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Research Impact</title>
-<style>
-body{font:14px system-ui;margin:24px auto;padding:0 24px;max-width:1440px;color:#202b30;line-height:1.5}
-h1{font-size:28px;margin:24px 0}h2{font-size:20px;margin:28px 0 14px}
-a{color:#126b83}table{width:100%;border-collapse:collapse;table-layout:fixed}
-th,td{border-bottom:1px solid #d5dfe0;padding:12px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
-thead,tfoot{background:#edf3f1}tbody th{font-weight:600;background:#f5f8f7}
-.summary-overview th:first-child{width:30%}.summary-overview td b{font-size:16px}
-.summary-scroll{max-width:100%;overflow-x:auto;margin:0 0 30px;border-top:1px solid #d5dfe0}
-.summary-scroll table{min-width:2400px}.summary-scroll th:first-child{width:280px}
-.summary-scroll th,.summary-scroll td{font-size:13px}.missing{color:#65767c}
-.measurement-scroll{max-width:100%;overflow-x:auto}.measurement-scroll table{min-width:650px}.measurement-scroll th:first-child{width:32%}.measurement-scroll th:nth-child(2){width:40%}
-details{margin:12px 0;color:#3f5962}summary{cursor:pointer}details p{overflow-wrap:anywhere}
-@media(max-width:600px){body{padding:0 12px;margin:16px auto}h1{font-size:24px}h2{font-size:19px}
-th,td{padding:8px;font-size:12px}.summary-overview td b{font-size:14px}
-.measurement-scroll table{min-width:0}.measurement-scroll thead{display:none}
-.measurement-scroll tbody tr{display:grid;grid-template-columns:minmax(0,1fr) max-content;column-gap:12px;padding:10px 0;border-bottom:1px solid #d5dfe0}
-.measurement-scroll th,.measurement-scroll td{border:0;padding:4px 0;background:none}
-.measurement-scroll th.measurement-paper{grid-column:1/-1;width:auto;font-weight:600}
-.measurement-scroll .measurement-label{grid-column:1;grid-row:1}
-.measurement-scroll .measurement-value{grid-column:2;grid-row:1;text-align:right;font-size:16px}
-.measurement-scroll .measurement-unit{grid-column:2;grid-row:2;text-align:right;color:#65767c}
-.measurement-scroll tbody tr:first-child .measurement-label,.measurement-scroll tbody tr:first-child .measurement-value{grid-row:2}
-.measurement-scroll tbody tr:first-child .measurement-unit{grid-row:3}}
-</style></head><body><main><h1>Real-World Research Impact</h1>'''+summary_html(summary,public=True)+'</main></body></html>'
+<style>body{font:14px system-ui;margin:24px auto;padding:0 24px;max-width:1440px}
+@media(max-width:600px){body{padding:0 12px;margin:16px auto}}
+'''+PUBLIC_REPORT_STYLES+'</style></head><body><main>'+_public_report_content(summary,include_title=True)+'</main></body></html>')
